@@ -7,8 +7,9 @@
  * 并带 loopback socket + loopback Host + 浏览器同源标记的信任栅栏。
  *
  * 路由（前缀 /api/llamacpp-bridge）：
- *   GET  /api/llamacpp-bridge/state   —— 一次性快照（状态 + 尾部日志 + 作用回显）
- *   GET  /api/llamacpp-bridge/events  —— SSE 实时流（日志行 / 状态变更，含心跳）
+ *   GET  /api/llamacpp-bridge/state      —— 一次性快照（状态 + 尾部日志 + 作用回显）
+ *   GET  /api/llamacpp-bridge/discovery  —— 自动探测候选（可执行文件 / 模型目录），只读
+ *   GET  /api/llamacpp-bridge/events     —— SSE 实时流（日志行 / 状态变更，含心跳）
  *
  * 面板不写数据，因此不提供 POST 动作路由（最小暴露面）。
  */
@@ -161,6 +162,31 @@ export function makeTerminalRoutes(deps) {
                 if (!guard(req, res))
                     return;
                 writeJson(res, 200, snapshot());
+            },
+        },
+        {
+            kind: 'exact',
+            path: `${TERMINAL_ROUTE_PREFIX}/discovery`,
+            handler: (req, res) => {
+                if (req.method !== 'GET') {
+                    writeJson(res, 405, { ok: false, error: 'method-not-allowed' });
+                    return;
+                }
+                if (!guard(req, res))
+                    return;
+                // 只读快照：绝不写 config —— 探测结果不进用户配置。
+                const report = source.discovery?.();
+                if (!report) {
+                    writeJson(res, 200, {
+                        executables: [],
+                        modelsDirs: [],
+                        models: [],
+                        projectors: [],
+                        updatedAt: '',
+                    });
+                    return;
+                }
+                writeJson(res, 200, report);
             },
         },
         {

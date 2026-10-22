@@ -3,14 +3,22 @@
  */
 /** 本插件注册/拥有的 provider 路由键。 */
 export declare const PROVIDER_ID = "llamacpp";
-/** 本插件自有的用户设置命名空间（settings.yaml 中的节名）。 */
-export declare const SETTINGS_NS = "llamacpp-bridge";
 /**
- * 只读的“自动发现结果”命名空间：host 把扫描到的 llama-server 可执行文件与
- * 模型目录候选放进该命名空间的 base 层，浏览器端设置页据此做图形化引导
- * （用户无需手改 YAML）。用户层为空 = 始终只反映插件自动检测。
+ * 本插件的设置命名空间。
+ *
+ * 0.2.x 契约：命名空间 = **cordis.patch.yml 里该 entry 的 `id`**（host 侧
+ * `settings.describe()` 返回 `ns: entry.options.id`，客户端
+ * `ctx.configForms.get(entryId)` 也按 entry id 取表单）。因此它既不是包名
+ * 也不是旧版的 'llamacpp-bridge'，而是 'dsh-llamacpp-bridge'。
+ *
+ * 同一命名空间下的字段：
+ *  - 13 个桥接字段（executable / modelsDir / host / port / ...，见 src/host/config.ts）
+ *  - `discovery` 字段组（host 自动发现的候选，只读展示用；0.2.x 一个 entry
+ *    只有一份 Config，无法再注册第二个命名空间，故并入同一节）
  */
-export declare const DISCOVERY_NS = "llamacpp-bridge-discovery";
+export declare const SETTINGS_NS = "dsh-llamacpp-bridge";
+/** `discovery` 字段组内的键（供设置页读取自动发现结果）。 */
+export declare const DISCOVERY_NS = "discovery";
 /** llama.cpp 服务器默认监听地址。 */
 export declare const DEFAULT_HOST = "127.0.0.1";
 /** llama.cpp 服务器默认端口。 */

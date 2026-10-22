@@ -1,14 +1,23 @@
 /**
  * llama.cpp Bridge —— client 端（浏览器）入口。
  *
- * 装载契约（实测得出，务必保持）：
+ * 装载契约（0.2.0-rc.2 / 0.2.1-rc.2 实测得出，务必保持）：
  * - 导出 `inject` 与 `apply(ctx)`；bundle 由 esbuild 打成
  *   `window.__ModuleLoader__.load({ id, factory })`（见 scripts/wrap-client.mjs）。
- * - `inject` 只列**必然存在的核心服务**（slots / sessions）：未声明的服务属性访问会抛
- *   `cannot get property "X" without inject`；而声明了当前作用域拿不到的服务，
- *   fiber 会永久等待 → 插件静默不生效。可选服务一律走 `ctx.inject([...], cb)` 局部等待。
+ * - `inject` 只列**必然存在的核心服务**（slots / sessions）：
+ *   访问未声明的服务属性会抛 `cannot get property "X" without inject`；
+ *   而声明了当前作用域拿不到的服务，fiber 会**永久等待** → 插件静默不生效。
+ *   可选服务一律走 `ctx.inject([...], cb)` 局部等待。
  * - list 类座位（sidebar.footer.action / settings.section / conversation.view）注册时
- *   `id` 必填。
+ *   `id` 必填（0.2.x 用 entry.options.id 去重）。
+ *
+ * 设置服务（0.2.x 变更，务必注意）：
+ * - **没有 `settingsScope` 服务**（两版全 node_modules 0 命中）。
+ *   正确写法：`ctx.configForms.get(<entry id>)` → `ConfigFormController`，
+ *   由 `@deepseek-ai/dsh-client-ui-settings` 提供（`super(ctx,"configForms")`）。
+ * - 命名空间 = entry id = 'dsh-llamacpp-bridge'（见 src/shared.ts）；
+ *   `discovery` 是同一命名空间下的一个字段组（host 自动发现结果），
+ *   因此 settings / discovery 两个 controller 指向**同一个** entry id。
  *
  * 功能（**只有一个 UI 入口**，按用户要求）：
  *  ① DOM 注入的侧边栏入口行（与任务看板同级、线条终端图标）—— 唯一入口；
@@ -20,14 +29,10 @@
  */
 
 import * as React from 'react';
-import {
-  type ModelDirectoryLike,
-  type ObservableSnapshot,
-  type SettingsScopeLike,
-} from './terminal-panel';
+import { type ModelDirectoryLike, type ObservableSnapshot } from './terminal-panel';
 import { LlamaCppSettingsSection } from './setup';
 import { mountTerminalPanel } from './terminal-mount';
-import { DISCOVERY_NS, SETTINGS_NS, TERMINAL_PANEL_LABEL } from '../shared';
+import { SETTINGS_NS } from '../shared';
 
 /** 只列核心服务；其余用 ctx.inject 局部等待。 */
 export const inject = ['slots', 'sessions'];
@@ -45,11 +50,18 @@ interface SessionListState {
   ids: string[];
 }
 
-/** 客户端可选服务的持有槽（由 ctx.inject 回调填充）。 */
-interface OptionalServices {
-  modelDirectories: { directoryFor(id: string): ModelDirectoryLike } | null;
-  settings: SettingsScopeLike | null;
-  discovery: SettingsScopeLike | null;
+/** 设置表单控制器形状（ConfigFormController，最小结构）。 */
+interface ConfigFormLike {
+  getSnapshot(): { status: string; value?: Record<string, unknown> | undefined };
+  subscribe(fn: () => void): () => void;
+  set(field: string, value: unknown): Promise<boolean>;
+  unset(field: string): Promise<boolean>;
+}
+
+/** 设置页所需的 owner props（与 setup.tsx 对齐）。 */
+interface SettingsProps {
+  settings: ConfigFormLike | null;
+  discovery: ConfigFormLike | null;
   workspaces: WorkspacesLike | null;
 }
 
@@ -63,7 +75,8 @@ export function apply(ctx: any): void {
     }
   };
 
-  // ctx.sessions 是服务；快照挂在 ctx.sessions.list 上（传服务本身会崩）。
+  // ctx.sessions 是服务；快照挂在 ctx.sessions.list 上（传服务本身会崩：
+  // sessions.getSnapshot is not a function → 侧边栏座位整条崩溃）。
   const sessionsService = safeGet<{
     list?: ObservableSnapshot<SessionListState>;
   }>('sessions');
@@ -77,9 +90,8 @@ export function apply(ctx: any): void {
     return;
   }
 
-  /* ---------- 可选服务：局部注入等待 ---------- */
-  const optional: OptionalServices = {
-    modelDirectories: null,
+  /* ---------- 可选服务：局部注入等待（modelDirectories / configForms / workspaces） ---------- */
+  const settingsProps: SettingsProps = {
     settings: null,
     discovery: null,
     workspaces: null,
@@ -87,7 +99,7 @@ export function apply(ctx: any): void {
 
   const injectOptional = (ctx as { inject?: (names: string[], cb: (scope: any) => void) => void }).inject;
   if (typeof injectOptional === 'function') {
-    injectOptional.call(ctx, ['modelDirectories', 'settingsScope', 'workspaces'], (scope: any) => {
+    injectOptional.call(ctx, ['modelDirectories', 'configForms', 'workspaces'], (scope: any) => {
       const get = <T,>(key: string): T | null => {
         try {
           return (scope[key] ?? null) as T | null;
@@ -95,24 +107,23 @@ export function apply(ctx: any): void {
           return null;
         }
       };
-      optional.modelDirectories = get('modelDirectories');
-      optional.workspaces = get('workspaces');
-      const binder = get<{ bind(spec: { namespace: string }): SettingsScopeLike }>('settingsScope');
+      settingsProps.workspaces = get<WorkspacesLike>('workspaces');
+      // 设置表单：同一个 entry id（'dsh-llamacpp-bridge'）对应一个 controller；
+      // 桥接字段与 discovery 字段组都在同一命名空间里，因此两个引用指向同一对象。
+      const forms = get<{ get(entryId: string): ConfigFormLike }>('configForms');
       try {
-        optional.settings = binder ? binder.bind({ namespace: SETTINGS_NS }) : null;
-      } catch {
-        optional.settings = null;
+        settingsProps.settings = forms ? forms.get(SETTINGS_NS) : null;
+        settingsProps.discovery = forms ? forms.get(SETTINGS_NS) : null;
+      } catch (err) {
+        console.warn('[llamacpp-bridge] configForms.get failed:', err);
+        settingsProps.settings = null;
+        settingsProps.discovery = null;
       }
-      try {
-        optional.discovery = binder ? binder.bind({ namespace: DISCOVERY_NS }) : null;
-      } catch {
-        optional.discovery = null;
-      }
-      registerSettingsSection(scope ?? ctx, optional);
+      registerSettingsSection(scope ?? ctx, settingsProps);
     });
   } else {
     // 极端降级：没有 ctx.inject 时仍注册设置页（服务可能为空，面板会自行降级）。
-    registerSettingsSection(ctx, optional);
+    registerSettingsSection(ctx, settingsProps);
   }
 
   /* ---------- 唯一的 UI 入口：DOM 注入的侧边栏入口行（自持面板，照任务看板做法） ---------- */
@@ -120,7 +131,7 @@ export function apply(ctx: any): void {
   // 在 hero/首页点击会找不到目标 → 表现为「点不动」。面板自带「← 返回会话」，
   // 点侧边栏会话行或 Esc 同样收起，并与其它面板互斥（dsh-panel-activate）。
   const directoryFor = (sessionId: string): ModelDirectoryLike | null => {
-    const dirs = optional.modelDirectories;
+    const dirs = safeGet<{ directoryFor(id: string): ModelDirectoryLike }>('modelDirectories');
     if (!dirs) return null;
     try {
       return dirs.directoryFor(sessionId);
@@ -132,7 +143,7 @@ export function apply(ctx: any): void {
   try {
     const mount = mountTerminalPanel({
       directoryFor,
-      settings: optional.settings,
+      settings: settingsProps.settings,
       sessionList: sessions ?? undefined,
     });
     ctx.effect(() => () => mount.dispose());
@@ -141,8 +152,7 @@ export function apply(ctx: any): void {
   }
 }
 
-
-function registerSettingsSection(scope: any, optional: OptionalServices): void {
+function registerSettingsSection(scope: any, settingsProps: SettingsProps): void {
   try {
     const slots = scope.slots as {
       inject(name: string, cb: () => () => void): () => void;
@@ -155,10 +165,12 @@ function registerSettingsSection(scope: any, optional: OptionalServices): void {
           id: 'llamacpp',
           order: 12,
           label: () => 'llama.cpp',
+          // owner props：设置页组件从这里拿 controller / workspaces。
+          // 0.2.x 的 runInject 会把除 hooks/keyedHooks 外的键直接当 props 传。
           inject: () => ({
-            settings: optional.settings,
-            discovery: optional.discovery,
-            workspaces: optional.workspaces,
+            settings: settingsProps.settings,
+            discovery: settingsProps.discovery,
+            workspaces: settingsProps.workspaces,
           }),
         },
         LlamaCppSettingsSection,

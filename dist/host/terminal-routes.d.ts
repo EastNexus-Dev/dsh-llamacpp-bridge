@@ -7,12 +7,14 @@
  * 并带 loopback socket + loopback Host + 浏览器同源标记的信任栅栏。
  *
  * 路由（前缀 /api/llamacpp-bridge）：
- *   GET  /api/llamacpp-bridge/state   —— 一次性快照（状态 + 尾部日志 + 作用回显）
- *   GET  /api/llamacpp-bridge/events  —— SSE 实时流（日志行 / 状态变更，含心跳）
+ *   GET  /api/llamacpp-bridge/state      —— 一次性快照（状态 + 尾部日志 + 作用回显）
+ *   GET  /api/llamacpp-bridge/discovery  —— 自动探测候选（可执行文件 / 模型目录），只读
+ *   GET  /api/llamacpp-bridge/events     —— SSE 实时流（日志行 / 状态变更，含心跳）
  *
  * 面板不写数据，因此不提供 POST 动作路由（最小暴露面）。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DiscoveryReport } from './discover.js';
 import type { LogHub } from './log-hub.js';
 import type { ServerStatus } from './llama-server.js';
 export interface TerminalSnapshotSource {
@@ -25,6 +27,13 @@ export interface TerminalSnapshotSource {
         name: string;
         mmproj?: string;
     }[];
+    /**
+     * 自动探测候选（可执行文件 / 模型目录）。
+     *
+     * 0.2.x 里 host 无法再 `settings.register` 第二个命名空间，而探测结果是
+     * 运行期产物、不该持久化进用户配置，因此改成只读路由由设置页直接拉取。
+     */
+    discovery?(): DiscoveryReport | null;
 }
 export interface TerminalRouteDeps {
     logs: LogHub;

@@ -93,16 +93,20 @@ export interface ObservableSnapshot<T> {
 }
 
 export interface SettingsScopeSnapshotLike {
-  status: 'loading' | 'ready' | 'unavailable';
-  value: Record<string, unknown> | undefined;
-  writable: boolean;
+  status: string;
+  value?: Record<string, unknown> | undefined;
+  writable?: boolean;
 }
 
+/**
+ * 设置表单控制器（0.2.x 的 `ctx.configForms.get(entryId)`）。
+ * 0.2.x 没有 `settingsScope` 服务，只有这个 controller。
+ */
 export interface SettingsScopeLike {
   getSnapshot(): SettingsScopeSnapshotLike;
   subscribe(fn: () => void): () => void;
-  set(field: string, value: unknown): Promise<void>;
-  unset(field: string): Promise<void>;
+  set(field: string, value: unknown): Promise<boolean>;
+  unset(field: string): Promise<boolean>;
 }
 
 interface DirectoryState {

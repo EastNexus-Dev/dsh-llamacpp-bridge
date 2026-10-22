@@ -38,8 +38,7 @@ module.exports = __toCommonJS(index_exports);
 var React = __toESM(require("react"), 1);
 
 // src/shared.ts
-var SETTINGS_NS = "llamacpp-bridge";
-var DISCOVERY_NS = "llamacpp-bridge-discovery";
+var SETTINGS_NS = "dsh-llamacpp-bridge";
 var DEFAULT_HOST = "127.0.0.1";
 var DEFAULT_PORT = 8080;
 var PROBE_URL = `http://${DEFAULT_HOST}:${DEFAULT_PORT}/v1/models`;
@@ -220,7 +219,27 @@ function LlamaCppSettingsSection(props) {
       ov && typeof ov === "object" && !Array.isArray(ov) ? { ...ov } : {}
     );
   }, [value, touched]);
-  const discovered = discoverySnapshot?.value ?? {};
+  const [routeDiscovery, setRouteDiscovery] = React.useState(null);
+  React.useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch(`${TERMINAL_ROUTE_PREFIX}/discovery`, {
+          headers: { accept: "application/json" }
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (alive) setRouteDiscovery(json);
+      } catch {
+      }
+    };
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const configDiscovery = discoverySnapshot?.value ?? value.discovery;
+  const discovered = routeDiscovery ?? configDiscovery ?? {};
   const exeCandidates = Array.isArray(discovered.executables) ? discovered.executables : [];
   const dirCandidates = Array.isArray(discovered.modelsDirs) ? discovered.modelsDirs : [];
   const projectorBindings = Array.isArray(discovered.projectors) ? discovered.projectors : [];
@@ -1177,15 +1196,14 @@ function apply(ctx) {
     console.warn("[llamacpp-bridge] slots \u670D\u52A1\u4E0D\u53EF\u7528\uFF1A\u5BA2\u6237\u7AEF UI \u672A\u6CE8\u518C");
     return;
   }
-  const optional = {
-    modelDirectories: null,
+  const settingsProps = {
     settings: null,
     discovery: null,
     workspaces: null
   };
   const injectOptional = ctx.inject;
   if (typeof injectOptional === "function") {
-    injectOptional.call(ctx, ["modelDirectories", "settingsScope", "workspaces"], (scope) => {
+    injectOptional.call(ctx, ["modelDirectories", "configForms", "workspaces"], (scope) => {
       const get = (key) => {
         try {
           return scope[key] ?? null;
@@ -1193,26 +1211,23 @@ function apply(ctx) {
           return null;
         }
       };
-      optional.modelDirectories = get("modelDirectories");
-      optional.workspaces = get("workspaces");
-      const binder = get("settingsScope");
+      settingsProps.workspaces = get("workspaces");
+      const forms = get("configForms");
       try {
-        optional.settings = binder ? binder.bind({ namespace: SETTINGS_NS }) : null;
-      } catch {
-        optional.settings = null;
+        settingsProps.settings = forms ? forms.get(SETTINGS_NS) : null;
+        settingsProps.discovery = forms ? forms.get(SETTINGS_NS) : null;
+      } catch (err) {
+        console.warn("[llamacpp-bridge] configForms.get failed:", err);
+        settingsProps.settings = null;
+        settingsProps.discovery = null;
       }
-      try {
-        optional.discovery = binder ? binder.bind({ namespace: DISCOVERY_NS }) : null;
-      } catch {
-        optional.discovery = null;
-      }
-      registerSettingsSection(scope ?? ctx, optional);
+      registerSettingsSection(scope ?? ctx, settingsProps);
     });
   } else {
-    registerSettingsSection(ctx, optional);
+    registerSettingsSection(ctx, settingsProps);
   }
   const directoryFor = (sessionId) => {
-    const dirs = optional.modelDirectories;
+    const dirs = safeGet("modelDirectories");
     if (!dirs) return null;
     try {
       return dirs.directoryFor(sessionId);
@@ -1223,7 +1238,7 @@ function apply(ctx) {
   try {
     const mount = mountTerminalPanel({
       directoryFor,
-      settings: optional.settings,
+      settings: settingsProps.settings,
       sessionList: sessions ?? void 0
     });
     ctx.effect(() => () => mount.dispose());
@@ -1231,7 +1246,7 @@ function apply(ctx) {
     console.warn("[llamacpp-bridge] terminal panel mount failed:", err);
   }
 }
-function registerSettingsSection(scope, optional) {
+function registerSettingsSection(scope, settingsProps) {
   try {
     const slots = scope.slots;
     slots.inject(
@@ -1242,10 +1257,12 @@ function registerSettingsSection(scope, optional) {
           id: "llamacpp",
           order: 12,
           label: () => "llama.cpp",
+          // owner props：设置页组件从这里拿 controller / workspaces。
+          // 0.2.x 的 runInject 会把除 hooks/keyedHooks 外的键直接当 props 传。
           inject: () => ({
-            settings: optional.settings,
-            discovery: optional.discovery,
-            workspaces: optional.workspaces
+            settings: settingsProps.settings,
+            discovery: settingsProps.discovery,
+            workspaces: settingsProps.workspaces
           })
         },
         LlamaCppSettingsSection

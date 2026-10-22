@@ -33,14 +33,14 @@ To go back, click **"← 返回会话"** (back to conversation) in the panel's t
 
 ## Installing it
 
-You need a DSH installation (the `web` profile), a llama.cpp build that includes `llama-server`, and Node 20 or newer.
+You need a DSH installation (the `web` profile — tested against 0.2.0-rc.2 and 0.2.1-rc.2), a llama.cpp build that includes `llama-server`, and Node 20 or newer.
 
 ### From a release (the easy way)
 
-Download `dsh-llamacpp-bridge-1.5.0.tgz` from the Releases page, then:
+Download `dsh-llamacpp-bridge-1.6.0.tgz` from the Releases page, then:
 
 ```bash
-dsh plugin --profile web add ./dsh-llamacpp-bridge-1.5.0.tgz
+dsh plugin --profile web add ./dsh-llamacpp-bridge-1.6.0.tgz
 ```
 
 ### From source
@@ -51,7 +51,7 @@ The `dist/` directory is committed, so if you just want to use it, clone and pac
 git clone https://github.com/b8yg7vjstj-ctrl/dsh-llamacpp-bridge.git
 cd dsh-llamacpp-bridge
 npm pack
-dsh plugin --profile web add ./dsh-llamacpp-bridge-1.5.0.tgz
+dsh plugin --profile web add ./dsh-llamacpp-bridge-1.6.0.tgz
 ```
 
 To rebuild it yourself, there are two extra steps. One catch first: the `@deepseek-ai/*` type packages are not on npm — they ship with DSH itself — so a script links them into the project. The order matters, because `npm install` prunes anything that isn't declared in `package.json`:

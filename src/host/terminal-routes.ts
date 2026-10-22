@@ -7,14 +7,16 @@
  * 并带 loopback socket + loopback Host + 浏览器同源标记的信任栅栏。
  *
  * 路由（前缀 /api/llamacpp-bridge）：
- *   GET  /api/llamacpp-bridge/state   —— 一次性快照（状态 + 尾部日志 + 作用回显）
- *   GET  /api/llamacpp-bridge/events  —— SSE 实时流（日志行 / 状态变更，含心跳）
+ *   GET  /api/llamacpp-bridge/state      —— 一次性快照（状态 + 尾部日志 + 作用回显）
+ *   GET  /api/llamacpp-bridge/discovery  —— 自动探测候选（可执行文件 / 模型目录），只读
+ *   GET  /api/llamacpp-bridge/events     —— SSE 实时流（日志行 / 状态变更，含心跳）
  *
  * 面板不写数据，因此不提供 POST 动作路由（最小暴露面）。
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { PLUGIN_PURPOSE_LINES, PROVIDER_ID, TERMINAL_ROUTE_PREFIX } from '../shared.js';
+import type { DiscoveryReport } from './discover.js';
 import type { LogEntry, LogHub } from './log-hub.js';
 import type { ServerStatus } from './llama-server.js';
 
@@ -24,6 +26,13 @@ export interface TerminalSnapshotSource {
   purpose(): string[];
   /** 当前已发现模型（供面板显示/切换说明）。 */
   models(): readonly { id: string; name: string; mmproj?: string }[];
+  /**
+   * 自动探测候选（可执行文件 / 模型目录）。
+   *
+   * 0.2.x 里 host 无法再 `settings.register` 第二个命名空间，而探测结果是
+   * 运行期产物、不该持久化进用户配置，因此改成只读路由由设置页直接拉取。
+   */
+  discovery?(): DiscoveryReport | null;
 }
 
 export interface TerminalRouteDeps {
@@ -186,6 +195,30 @@ export function makeTerminalRoutes(deps: TerminalRouteDeps) {
         }
         if (!guard(req, res)) return;
         writeJson(res, 200, snapshot());
+      },
+    },
+    {
+      kind: 'exact' as const,
+      path: `${TERMINAL_ROUTE_PREFIX}/discovery`,
+      handler: (req: IncomingMessage, res: ServerResponse): void => {
+        if (req.method !== 'GET') {
+          writeJson(res, 405, { ok: false, error: 'method-not-allowed' });
+          return;
+        }
+        if (!guard(req, res)) return;
+        // 只读快照：绝不写 config —— 探测结果不进用户配置。
+        const report = source.discovery?.();
+        if (!report) {
+          writeJson(res, 200, {
+            executables: [],
+            modelsDirs: [],
+            models: [],
+            projectors: [],
+            updatedAt: '',
+          });
+          return;
+        }
+        writeJson(res, 200, report);
       },
     },
     {

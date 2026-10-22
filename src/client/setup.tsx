@@ -7,29 +7,30 @@
  * 「系统目录选择器」（host.pickDirectory）与内置目录浏览器
  * （host.listDirectory）两条图形化路径。
  *
- * 写入走 ctx.settingsScope.bind(namespace) 的 set/unset：保存到用户层
- * （user document），host 侧 watch 立刻热生效（换目录重扫、换可执行文件停服，
+ * 写入走 0.2.x 的 `ctx.configForms.get('dsh-llamacpp-bridge')`（ConfigFormController）
+ * 的 set/unset：保存到用户层（user document），host 侧收到
+ * `loader/volatile-update` 事件立刻热生效（换目录重扫、换可执行文件停服，
  * 下一次请求自动起服），无需重启 DSH。
  */
 
 import * as React from 'react';
-import { DISCOVERY_NS, SETTINGS_NS } from '../shared';
+import { DISCOVERY_NS, SETTINGS_NS, TERMINAL_ROUTE_PREFIX } from '../shared';
 
 /* ---------------- 依赖的公开服务形状（按存在性探测） ---------------- */
 
 interface SettingsScopeSnapshot {
-  status: 'loading' | 'ready' | 'unavailable';
+  status: string;
   value: Record<string, unknown> | undefined;
   base: Record<string, unknown> | undefined;
   user: Record<string, unknown> | undefined;
-  writable: boolean;
+  writable?: boolean;
 }
 
 interface SettingsScopeLike {
   getSnapshot(): SettingsScopeSnapshot;
   subscribe(fn: () => void): () => void;
-  set(field: string, value: unknown): Promise<void>;
-  unset(field: string): Promise<void>;
+  set(field: string, value: unknown): Promise<boolean>;
+  unset(field: string): Promise<boolean>;
 }
 
 interface DirectoryEntryLike {
@@ -67,6 +68,15 @@ interface ProjectorBindingLike {
   modelId?: string;
 }
 
+/** 只读探测路由返回的候选快照（不写 config）。 */
+interface DiscoveryReportLike {
+  executables?: ExecutableCandidateLike[];
+  modelsDirs?: ModelsDirCandidateLike[];
+  models?: string[];
+  projectors?: ProjectorBindingLike[];
+  updatedAt?: string;
+}
+
 export interface LlamaCppSetupProps {
   /** settings.section 的 owner props。 */
   close?: () => void;
@@ -74,7 +84,6 @@ export interface LlamaCppSetupProps {
   discovery?: SettingsScopeLike | null;
   workspaces?: WorkspacesLike | null;
 }
-
 /* ---------------- 小组件 ---------------- */
 
 const rowStyle: React.CSSProperties = {
@@ -291,7 +300,33 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
     );
   }, [value, touched]);
 
-  const discovered = (discoverySnapshot?.value ?? {}) as Record<string, unknown>;
+  // 0.2.x：discovery 与桥接字段虽在同一命名空间，但 host 不把探测结果写进 config
+  // （运行期产物，不该持久化），因此主路径是从只读路由现拉；
+  // 旧版（0.1.x / discovery 落进 config value）作为回退仍然支持。
+  const [routeDiscovery, setRouteDiscovery] = React.useState<DiscoveryReportLike | null>(null);
+  React.useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch(`${TERMINAL_ROUTE_PREFIX}/discovery`, {
+          headers: { accept: 'application/json' },
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as DiscoveryReportLike;
+        if (alive) setRouteDiscovery(json);
+      } catch {
+        // 路由不可用（host 未起 / 非 web profile）：回落 config value。
+      }
+    };
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const configDiscovery = (discoverySnapshot?.value ??
+    (value.discovery as Record<string, unknown> | undefined)) as Record<string, unknown> | undefined;
+  const discovered = (routeDiscovery ?? configDiscovery ?? {}) as Record<string, unknown>;
   const exeCandidates = (Array.isArray(discovered.executables) ? discovered.executables : []) as ExecutableCandidateLike[];
   const dirCandidates = (Array.isArray(discovered.modelsDirs) ? discovered.modelsDirs : []) as ModelsDirCandidateLike[];
   const projectorBindings = (Array.isArray(discovered.projectors) ? discovered.projectors : []) as ProjectorBindingLike[];
