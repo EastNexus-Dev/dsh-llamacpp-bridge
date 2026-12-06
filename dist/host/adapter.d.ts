@@ -32,6 +32,35 @@ export interface LlamaCppAdapterDeps {
      */
     refreshModels?: () => Promise<unknown>;
     ensure: (modelId: string) => Promise<void>;
+    /**
+     * 视觉输入来源（惰性取：attachments 服务可能比本插件晚挂载）。
+     * 返回 undefined 时视为「取不到图片字节」，image 块降级成占位文本。
+     */
+    images?: () => ImageSource | undefined;
+    /** 单张图读失败时的诊断回调（生产端只打日志，不中断请求）。 */
+    onImageError?: (attachmentId: string, err: unknown) => void;
+}
+/** 重编码目标（与 AttachmentStore.readImageRequest 的 ImageRequestTarget 同形）。 */
+export interface ImageTargetLike {
+    width: number;
+    height: number;
+    maxBytes: number;
+}
+/** 一次请求版本的编码结果（只取需要的三家字段）。 */
+export interface ImageVersionLike {
+    data: Uint8Array;
+    mediaType: string;
+    bytes: number;
+}
+/** 重编码策略（像素面积 / 单张字节上限）。 */
+export interface ImagePolicyLike {
+    maxPixels: number;
+    maxBytes: number;
+}
+/** 只要能读「某一版的请求字节」即可，故不绑定具体 AttachmentStore 类型。 */
+export interface ImageSource {
+    readImageRequest(ref: unknown, target: ImageTargetLike, signal?: AbortSignal): Promise<ImageVersionLike>;
+    policy(): ImagePolicyLike;
 }
 export declare class LlamaCppAdapter extends LlmAdapter {
     private readonly deps;
@@ -40,5 +69,10 @@ export declare class LlamaCppAdapter extends LlmAdapter {
     providerRetryPolicy(): undefined;
     listModels(_provider: string): Promise<readonly LlmModelInfo[]>;
     resolveModel(provider: string, model: string, _signal?: AbortSignal): Promise<LlmResolvedModelInfo>;
+    /**
+     * 把消息里出现的每张图（按 attachmentId 去重）读成请求版本并 base64。
+     * 读失败/服务缺失时该图不进 map，翻译阶段降级成占位文本。
+     */
+    private prepareImages;
     stream(options: GenerateOptions): AsyncIterable<StreamChunk>;
 }

@@ -100,3 +100,11 @@ export declare function pickContextLength(modelSize: number, opts: {
 }): number | null;
 /** 列出目录内所有视觉投影文件（后缀式与前缀式）。 */
 export declare function listProjectors(dir: string, mmprojSuffix?: string): Promise<string[]>;
+/**
+ * 同步版投影器清单（只需文件名）。
+ *
+ * `/api/llamacpp-bridge/discovery` 是同步快照接口，不能 await 异步 readdir，
+ * 因此单独提供同步版本。返回**文件名**（不含目录），与设置页写回
+ * `mmprojOverrides` 的取值保持一致（host 侧 overrides[id] 就是文件名）。
+ */
+export declare function listProjectorFiles(dir: string, mmprojSuffix?: string): string[];

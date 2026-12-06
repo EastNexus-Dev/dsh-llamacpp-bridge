@@ -1,7 +1,7 @@
 {
   "name": "dsh-llamacpp-bridge",
   "description": "DeepSeek Harness plugin that turns a local llama.cpp (llama-server) into a first-class model provider: process & router management, model catalog sync with mmproj vision pairing, auto-start on demand, stop-then-load model switching, and a sidebar terminal-output monitor panel.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
   "main": "./dist/host/index.js",
   "types": "./dist/host/index.d.ts",

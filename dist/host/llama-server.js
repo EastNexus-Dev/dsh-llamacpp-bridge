@@ -659,9 +659,16 @@ function stripAnsi(text) {
         .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
         .replace(/\u001b[@-Z\\-_]/g, '');
 }
-/** 安全读取子进程句柄的 pid（句柄结构随 DSH 版本可能不同）。 */
+/**
+ * 安全读取子进程句柄的 pid（句柄结构随 DSH 版本/平台可能不同）。
+ * 终端句柄在部分平台上给 0（= 未知），此时依次探测常见嵌套形状；
+ * 仍取不到就返回 undefined，面板据此不显示 pid（而不是显示误导性的 0）。
+ */
 function spawnedPidOf(handle) {
-    const pid = handle?.pid;
-    return typeof pid === 'number' ? pid : undefined;
+    const pick = (value) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+    if (!handle || typeof handle !== 'object')
+        return undefined;
+    const h = handle;
+    return pick(h.pid) ?? pick(h.terminal?.pid) ?? pick(h.process?.pid) ?? pick(h.child?.pid) ?? pick(h.handle?.pid);
 }
 //# sourceMappingURL=llama-server.js.map

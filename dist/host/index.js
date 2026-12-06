@@ -27,12 +27,13 @@
  * P1：model-store 扫描 + mmproj 配对；目录变更自动重扫，设置页保存后热生效。
  * P2：autoContext 启发式（model-store.pickContextLength）。
  */
+import path from 'node:path';
 import { PROVIDER_ID } from '../shared.js';
 import { LlamaCppAdapter } from './adapter.js';
 import { BridgeConfig, Config, configurableProviderEntry, defaultConfig, normalizeStrategy, } from './config.js';
 import { bestExecutable, bestModelsDir, discoverEnvironmentSafe } from './discover.js';
 import { LlamaServerManager } from './llama-server.js';
-import { ModelStore, listProjectors } from './model-store.js';
+import { ModelStore, listProjectors, listProjectorFiles } from './model-store.js';
 import { makeTerminalRoutes, purposeLines } from './terminal-routes.js';
 /** 插件入口（与 DSH 内置 host 包同形）。 */
 export const name = 'dsh-llamacpp-bridge';
@@ -86,6 +87,8 @@ function readBridgeCfg(raw, discovered) {
         gpuLayers: num('gpuLayers', base.gpuLayers),
         mmprojSuffix: str('mmprojSuffix', base.mmprojSuffix),
         mmprojOverrides: dict('mmprojOverrides'),
+        imageMaxPixels: num('imageMaxPixels', base.imageMaxPixels),
+        imageMaxBytes: num('imageMaxBytes', base.imageMaxBytes),
         additionalArgs: arr('additionalArgs'),
         startTimeoutMs: num('startTimeoutMs', base.startTimeoutMs),
         debug: bool('debug', base.debug),
@@ -139,16 +142,38 @@ export async function apply(ctx, entryConfig) {
     // 探测候选（只读路由 /api/llamacpp-bridge/discovery 的数据源）。
     // 不写回 config —— 0.2.x 里 host 无法注册第二个 settings 命名空间，
     // 而探测结果是运行期产物、不应持久化进用户配置。
-    const discoveryReport = () => ({
-        executables: report.executables,
-        modelsDirs: report.modelsDirs,
-        models: store.models().map((m) => m.id),
-        projectors: store
-            .models()
-            .filter((m) => m.mmproj)
-            .map((m) => ({ file: m.mmproj, modelId: m.id })),
-        updatedAt: new Date().toISOString(),
-    });
+    //
+    // 注意：projectors 必须**同时列出未配对的**投影文件，否则像
+    // `mmproj-F32.gguf` 这种名字里透不出模型的文件永远不会出现在设置页，
+    // 用户就没法手动把它绑到某个模型（旧实现只 filter(m => m.mmproj)）。
+    const discoveryReport = () => {
+        const models = store.models();
+        const paired = new Map(); // 投影文件名 → 模型 id
+        for (const m of models) {
+            if (m.mmproj)
+                paired.set(path.basename(m.mmproj), m.id);
+        }
+        const projectors = listProjectorFiles(store.dir, cfg.mmprojSuffix).map((file) => {
+            const modelId = paired.get(file);
+            return modelId ? { file, modelId } : { file };
+        });
+        // 兜底：已配对但此刻目录读不到（网络盘抖动等）时，仍把配对结果带上，
+        // 否则设置页会突然看不到已知的视觉配对。
+        for (const m of models) {
+            if (!m.mmproj)
+                continue;
+            const base = path.basename(m.mmproj);
+            if (!projectors.some((p) => p.file === base))
+                projectors.push({ file: base, modelId: m.id });
+        }
+        return {
+            executables: report.executables,
+            modelsDirs: report.modelsDirs,
+            models: models.map((m) => m.id),
+            projectors,
+            updatedAt: new Date().toISOString(),
+        };
+    };
     // 配置 = cordis Config 解析值（volatile → .get()），空值回落到自动发现。
     let cfg = readBridgeCfg(raw, discovered);
     const cfgNow = () => cfg;
@@ -220,6 +245,33 @@ export async function apply(ctx, entryConfig) {
     // 发出的事件（_commitVolatile），未在 Events 类型表中声明 → 这里用
     // 字符串中转，避免为一条事件把整个 ctx 降级成 any。
     ctx.on('loader/volatile-update', onVolatileUpdate);
+    // —— 视觉输入通道（issue #1：mmproj 模型收不到图片）——
+    // attachments 是 dsh-attachment 提供的服务；本插件不把它写进 export inject
+    // （缺服务会让整个 fiber 永久等待 → 插件静默失效），改用局部 inject 等它出现。
+    let imageSource;
+    const adoptAttachments = (store) => {
+        const r = store;
+        if (typeof r?.readImageRequest !== 'function')
+            return;
+        imageSource = {
+            readImageRequest: (ref, target, signal) => r.readImageRequest(ref, target, signal),
+            policy: () => {
+                const now = cfgNow();
+                return { maxPixels: now.imageMaxPixels, maxBytes: now.imageMaxBytes };
+            },
+        };
+        log('attachments service ready: vision models accept image input');
+    };
+    try {
+        ctx.inject(['attachments'], (inner) => {
+            const svc = inner.attachments;
+            if (svc)
+                adoptAttachments(svc);
+        });
+    }
+    catch (err) {
+        log('attachments service unavailable; image input falls back to placeholder text', err);
+    }
     // —— 注册 LlmAdapter（P0⑤：仅路由 llamacpp）——
     const llm = ctx.llm;
     const adapter = new LlamaCppAdapter({
@@ -227,6 +279,8 @@ export async function apply(ctx, entryConfig) {
         models: () => store.models(),
         refreshModels: () => store.refreshIfStale(),
         ensure: (modelId) => server.ensure(modelId),
+        images: () => imageSource,
+        onImageError: (id, err) => log(`image ${id} could not be prepared (request continues):`, err),
     });
     try {
         llm.registerAdapter([PROVIDER_ID], adapter);

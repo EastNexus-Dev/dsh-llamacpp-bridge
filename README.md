@@ -115,6 +115,8 @@ dsh plugin --profile web remove dsh-llamacpp-bridge
 | `gpuLayers` | `-1` | 传给 `-ngl`，`-1` 表示交给 llama.cpp 决定 |
 | `mmprojSuffix` | `-mmproj.gguf` | 后缀式投影文件的命名约定 |
 | `mmprojOverrides` | 空 | 手动绑定，形如 `{ 模型id: 投影文件名 }` |
+| `imageMaxPixels` | `1048576` | 图片重编码后的像素上限（超出等比缩小） |
+| `imageMaxBytes` | `1048576` | 单张图片的字节上限 |
 | `additionalArgs` | 空 | 想额外塞给 `llama-server` 的参数 |
 | `startTimeoutMs` | `120000` | 等就绪的最长时间 |
 | `debug` | `false` | 把实际执行的命令行之类也打进日志 |
@@ -136,6 +138,24 @@ dsh plugin --profile web remove dsh-llamacpp-bridge
 | `/api/llamacpp-bridge/action` | POST | 目前只有 `{"action":"graceful-stop"}`，返回执行步骤 |
 
 这几个地址都做了同源栅栏（要求回环套接字、回环 Host、同源标记同时成立），外部页面拿不到。
+
+## 图片输入（多模态模型，1.6.0）
+
+想让它能收图，**模型目录里必须有配对的多模态投影器（mmproj）**。配对按优先级来：
+
+1. 手动绑定 `mmprojOverrides`：`{ "Qwen3.5-9B-UD-IQ3_XXS": "mmproj-F16.gguf" }`（值可以是文件名或绝对路径）；
+2. 后缀式：`<模型id>-mmproj.gguf`，例如 `Qwen3.5-9B-UD-IQ3_XXS-mmproj.gguf`；
+3. 前缀式模糊匹配：`mmproj-*.gguf` 与模型名共享词元，例如 `mmproj-gemma4-E4B.gguf` ↔ `gemma-4-E4B-it-Q4_K_M.gguf`。
+
+配对成功的证据就在面板日志里：`srv load_model: loaded multimodal model '…-mmproj.gguf'`。只有配对上的模型才会被声明成「文本 + 图片」，于是：
+
+- 聊天框可以正常添加图片（之前会提示「当前模型不支持图片」，因为模态被写死成 `text`）；
+- 图片按 DSH 的 `readImageRequest` 预算重编码，再以 OpenAI 的 `image_url` + `data:` URL 发给 llama-server；
+- **纯文本模型**收到图片不会报错：图片会被换成一行占位文本 `[image omitted because this model accepts text only; attachment sha256:…]`，对话照常继续。
+
+**Qwen-VL 提示**：llama.cpp 会打印 `Qwen-VL models require at minimum 1024 image tokens … try adding --image-min-tokens 1024`。定位/指代类任务精度不好时，把 `--image-min-tokens 1024` 加进 `additionalArgs`。
+
+**不要手动加 `--jinja`**：新版 llama-server 默认启用，旧版会因未知参数直接退出。
 
 ## 「优雅退出」到底做了什么
 

@@ -38,6 +38,13 @@ export interface BridgeCfg {
     mmprojSuffix: string;
     /** 视觉投影文件手动绑定：{ 模型id: 投影文件名 }（优先级最高）。 */
     mmprojOverrides: Record<string, string>;
+    /**
+     * 视觉输入重编码上限（像素面积）。图片先由 attachments 服务重编码到该尺寸
+     * 再以 base64 data URI 送 llama-server；llama.cpp 的 CLIP 编码开销随像素增长。
+     */
+    imageMaxPixels: number;
+    /** 视觉输入重编码上限（单张编码后字节数）。 */
+    imageMaxBytes: number;
     additionalArgs: string[];
     startTimeoutMs: number;
     debug: boolean;
@@ -70,6 +77,8 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     gpuLayers: Schema<number, number, "volatile-defined">;
     mmprojSuffix: Schema<string, string, "volatile-defined">;
     mmprojOverrides: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, "volatile-defined">;
+    imageMaxPixels: Schema<number, number, "volatile-defined">;
+    imageMaxBytes: Schema<number, number, "volatile-defined">;
     additionalArgs: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     startTimeoutMs: Schema<number, number, "volatile-defined">;
     debug: Schema<boolean, boolean, "volatile-defined">;
@@ -86,6 +95,8 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     gpuLayers: Schema<number, number, "volatile-defined">;
     mmprojSuffix: Schema<string, string, "volatile-defined">;
     mmprojOverrides: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, "volatile-defined">;
+    imageMaxPixels: Schema<number, number, "volatile-defined">;
+    imageMaxBytes: Schema<number, number, "volatile-defined">;
     additionalArgs: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     startTimeoutMs: Schema<number, number, "volatile-defined">;
     debug: Schema<boolean, boolean, "volatile-defined">;
@@ -114,6 +125,8 @@ export declare const BridgeConfig: Schema<Schemastery.ObjectS<NoInfer<{
     gpuLayers: Schema<number, number, "volatile-defined">;
     mmprojSuffix: Schema<string, string, "volatile-defined">;
     mmprojOverrides: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, "volatile-defined">;
+    imageMaxPixels: Schema<number, number, "volatile-defined">;
+    imageMaxBytes: Schema<number, number, "volatile-defined">;
     additionalArgs: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     startTimeoutMs: Schema<number, number, "volatile-defined">;
     debug: Schema<boolean, boolean, "volatile-defined">;
@@ -130,6 +143,8 @@ export declare const BridgeConfig: Schema<Schemastery.ObjectS<NoInfer<{
     gpuLayers: Schema<number, number, "volatile-defined">;
     mmprojSuffix: Schema<string, string, "volatile-defined">;
     mmprojOverrides: Schema<NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<string, string>>, "volatile-defined">;
+    imageMaxPixels: Schema<number, number, "volatile-defined">;
+    imageMaxBytes: Schema<number, number, "volatile-defined">;
     additionalArgs: Schema<NoInfer<string[]>, NoInfer<string[]>, "volatile-defined">;
     startTimeoutMs: Schema<number, number, "volatile-defined">;
     debug: Schema<boolean, boolean, "volatile-defined">;

@@ -13,7 +13,7 @@
  *  - P0①⑤⑥：模型目录即 store（非启动脚本全量）；只拥有 `llamacpp`
  *    路由，不触碰其他 provider。
  */
-import { attributionHeaders, isContextWindowExceededError, isQuotaExceededError, LlmAdapter, LlmError, } from '@deepseek-ai/dsh-llm';
+import { attributionHeaders, contentHasImage, isContextWindowExceededError, isQuotaExceededError, LlmAdapter, LlmError, projectImagesForTextModel, textOnlyImageText, } from '@deepseek-ai/dsh-llm';
 import { PROVIDER_ID, truncateModelName } from '../shared.js';
 import { pickContextLength } from './model-store.js';
 export class LlamaCppAdapter extends LlmAdapter {
@@ -38,7 +38,7 @@ export class LlamaCppAdapter extends LlmAdapter {
             // 显示名超过 30 字符时截断并加省略号（id 保持完整，不影响选择/调用）
             name: truncateModelName(m.name),
             description: m.mmproj ? '多模态（mmproj）' : undefined,
-            inputModalities: ['text'],
+            inputModalities: modalitiesOf(m),
         }));
     }
     async resolveModel(provider, model, _signal) {
@@ -59,19 +59,63 @@ export class LlamaCppAdapter extends LlmAdapter {
             provider,
             id: model,
             name: truncateModelName(m.name),
-            inputModalities: ['text'],
+            inputModalities: modalitiesOf(m),
             context: { contextWindow },
             defaultMaxTokens: Math.min(8192, Math.floor(contextWindow / 2)),
         };
+    }
+    /**
+     * 把消息里出现的每张图（按 attachmentId 去重）读成请求版本并 base64。
+     * 读失败/服务缺失时该图不进 map，翻译阶段降级成占位文本。
+     */
+    async prepareImages(messages, signal) {
+        const out = new Map();
+        const refs = new Map();
+        for (const msg of messages) {
+            for (const block of msg.content) {
+                if (block.type !== 'image' || block.offloaded === true)
+                    continue;
+                const ref = block.attachment;
+                const id = ref?.attachmentId === undefined ? '' : String(ref.attachmentId);
+                if (ref && id !== '' && !refs.has(id))
+                    refs.set(id, ref);
+            }
+        }
+        if (refs.size === 0)
+            return out;
+        const source = this.deps.images?.();
+        if (!source)
+            return out;
+        const policy = source.policy();
+        for (const [id, ref] of refs) {
+            try {
+                const version = await source.readImageRequest(ref, imageTargetOf(ref, policy), signal);
+                out.set(id, {
+                    mediaType: version.mediaType,
+                    base64: Buffer.from(version.data).toString('base64'),
+                });
+            }
+            catch (err) {
+                this.deps.onImageError?.(id, err);
+            }
+        }
+        return out;
     }
     async *stream(options) {
         // P0③④：任何请求到达 OpenAI 端口之前，先保证所选模型已就绪。
         await this.deps.ensure(options.model);
         const cfg = this.deps.cfg();
         const base = `http://${cfg.host}:${cfg.port}/v1/chat/completions`;
+        // 视觉：带 mmproj 的模型把图片重编码成 OpenAI image_url；纯文本模型把
+        // image 块投影成占位文本（不报错，行为与内置适配器一致）。
+        const vision = this.deps.models().find((m) => m.id === options.model)?.mmproj !== undefined;
+        const wireImages = vision ? await this.prepareImages(options.messages, options.signal) : undefined;
+        const wireMessages = vision
+            ? buildWireMessages(options, wireImages)
+            : buildWireMessages(projectImagesAsText(options), undefined);
         const body = {
             model: options.model,
-            messages: buildWireMessages(options),
+            messages: wireMessages,
             stream: true,
             stream_options: { include_usage: true },
         };
@@ -181,16 +225,22 @@ function pickFailureCode(detail, status) {
         return 'RATE_LIMIT';
     return 'REQUEST_FAILED';
 }
-function buildWireMessages(options) {
+function buildWireMessages(options, images) {
     const out = [];
     if (options.system)
         out.push({ role: 'system', content: options.system });
     for (const msg of options.messages)
-        out.push(...translateMessage(msg));
+        out.push(...translateMessage(msg, images));
     return out;
 }
+/** 纯文本路由：把 image 块换成占位文本（与内置适配器同一套投影）。 */
+function projectImagesAsText(options) {
+    if (!options.messages.some((m) => contentHasImage(m.content)))
+        return options;
+    return { ...options, messages: projectImagesForTextModel(options.messages) };
+}
 /** 翻译一条 DSH Message → OpenAI 消息（可能是 0..n 条）。 */
-function translateMessage(msg) {
+function translateMessage(msg, images) {
     if (msg.role === 'system') {
         return [{ role: 'system', content: textOf(msg.content) }];
     }
@@ -208,8 +258,7 @@ function translateMessage(msg) {
             }
             return [{ role: 'user', content: textOf(msg.content) }];
         }
-        rejectImages(msg);
-        return [{ role: 'user', content: textOf(msg.content) }];
+        return [{ role: 'user', content: userContent(msg, images) }];
     }
     // assistant
     const text = textOf(msg.content);
@@ -226,10 +275,58 @@ function translateMessage(msg) {
     }
     return [wire];
 }
-function rejectImages(msg) {
-    if (msg.content.some((c) => c.type === 'image')) {
-        throw new LlmError('llama.cpp route is text-only; image content is unsupported', 'UNSUPPORTED_MODALITY');
+/**
+ * user 消息的 content：无图时仍发纯字符串（兼容面最大），有图时发 OpenAI
+ * content parts（text + image_url data URI）。
+ */
+function userContent(msg, images) {
+    if (!msg.content.some((c) => c.type === 'image'))
+        return textOf(msg.content);
+    const parts = [];
+    for (const block of msg.content) {
+        if (block.type === 'text' && typeof block.text === 'string') {
+            if (block.text.length > 0)
+                parts.push({ type: 'text', text: block.text });
+            continue;
+        }
+        if (block.type !== 'image')
+            continue;
+        const ref = block.attachment;
+        const id = ref?.attachmentId === undefined ? '' : String(ref.attachmentId);
+        const version = id === '' ? undefined : images?.get(id);
+        if (version) {
+            parts.push({ type: 'image_url', image_url: { url: `data:${version.mediaType};base64,${version.base64}` } });
+        }
+        else {
+            // 拿不到字节（服务缺失 / 已 offload / 读失败）：保留占位文本，不中断请求。
+            parts.push({
+                type: 'text',
+                text: ref ? textOnlyImageText(ref) : '[image omitted]',
+            });
+        }
     }
+    if (parts.length === 0)
+        return '';
+    if (parts.every((p) => p.type === 'text'))
+        return parts.map((p) => String(p.text)).join('\n');
+    return parts;
+}
+/** 声明的输入模态：有 mmproj 即 text+image，否则 text。 */
+function modalitiesOf(model) {
+    return model.mmproj === undefined ? ['text'] : ['text', 'image'];
+}
+/** 按策略算这一张图的重编码目标（等比缩到 maxPixels 内）。 */
+function imageTargetOf(ref, policy) {
+    const width = typeof ref.width === 'number' && ref.width > 0 ? ref.width : 1024;
+    const height = typeof ref.height === 'number' && ref.height > 0 ? ref.height : 1024;
+    const maxPixels = policy.maxPixels > 0 ? policy.maxPixels : 1_048_576;
+    const area = width * height;
+    const scale = area > maxPixels ? Math.sqrt(maxPixels / area) : 1;
+    return {
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+        maxBytes: policy.maxBytes > 0 ? policy.maxBytes : 1_048_576,
+    };
 }
 function textOf(blocks) {
     const parts = [];

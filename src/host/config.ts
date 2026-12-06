@@ -41,6 +41,13 @@ export interface BridgeCfg {
   mmprojSuffix: string;
   /** 视觉投影文件手动绑定：{ 模型id: 投影文件名 }（优先级最高）。 */
   mmprojOverrides: Record<string, string>;
+  /**
+   * 视觉输入重编码上限（像素面积）。图片先由 attachments 服务重编码到该尺寸
+   * 再以 base64 data URI 送 llama-server；llama.cpp 的 CLIP 编码开销随像素增长。
+   */
+  imageMaxPixels: number;
+  /** 视觉输入重编码上限（单张编码后字节数）。 */
+  imageMaxBytes: number;
   additionalArgs: string[];
   startTimeoutMs: number;
   debug: boolean;
@@ -63,6 +70,8 @@ export function defaultConfig(): BridgeCfg {
     gpuLayers: -1,
     mmprojSuffix: DEFAULT_MMPROJ_SUFFIX,
     mmprojOverrides: {},
+    imageMaxPixels: 1_048_576,
+    imageMaxBytes: 1_048_576,
     additionalArgs: [],
     startTimeoutMs: 120_000,
     debug: false,
@@ -94,6 +103,8 @@ export const Config = Schema.object({
   gpuLayers: Schema.number().default(-1).volatile(),
   mmprojSuffix: Schema.string().default(DEFAULT_MMPROJ_SUFFIX).volatile(),
   mmprojOverrides: Schema.dict(Schema.string()).default({}).volatile(),
+  imageMaxPixels: Schema.number().default(1_048_576).volatile(),
+  imageMaxBytes: Schema.number().default(1_048_576).volatile(),
   additionalArgs: Schema.array(Schema.string()).default([]).volatile(),
   startTimeoutMs: Schema.number().default(120_000).volatile(),
   debug: Schema.boolean().default(false).volatile(),

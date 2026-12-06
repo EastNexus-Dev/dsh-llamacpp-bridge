@@ -220,17 +220,25 @@ function LlamaCppSettingsSection(props) {
     setMmprojDraft(String(value.mmprojSuffix ?? "-mmproj.gguf"));
     setArgsDraft(Array.isArray(value.additionalArgs) ? value.additionalArgs.join(" ") : "");
     const ov = value.mmprojOverrides;
-    setMmprojBindings(
-      ov && typeof ov === "object" && !Array.isArray(ov) ? { ...ov } : {}
-    );
+    setMmprojBindings(() => {
+      const out = {};
+      if (ov && typeof ov === "object" && !Array.isArray(ov)) {
+        for (const [modelId, file] of Object.entries(ov)) {
+          if (typeof file === "string" && file) out[file] = modelId;
+        }
+      }
+      return out;
+    });
   }, [value, touched]);
   const [routeDiscovery, setRouteDiscovery] = React.useState(null);
+  const [discoveryNonce, setDiscoveryNonce] = React.useState(0);
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
         const res = await fetch(`${TERMINAL_ROUTE_PREFIX}/discovery`, {
-          headers: { accept: "application/json" }
+          headers: { accept: "application/json" },
+          cache: "no-store"
         });
         if (!res.ok) return;
         const json = await res.json();
@@ -242,13 +250,16 @@ function LlamaCppSettingsSection(props) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [discoveryNonce]);
   const configDiscovery = discoverySnapshot?.value ?? value.discovery;
   const discovered = routeDiscovery ?? configDiscovery ?? {};
   const exeCandidates = Array.isArray(discovered.executables) ? discovered.executables : [];
   const dirCandidates = Array.isArray(discovered.modelsDirs) ? discovered.modelsDirs : [];
   const projectorBindings = Array.isArray(discovered.projectors) ? discovered.projectors : [];
   const discoveredModels = Array.isArray(discovered.models) ? discovered.models : [];
+  const unmatchedCount = projectorBindings.filter((p) => !p.modelId).length;
+  const boundModelIds = new Set(projectorBindings.map((p) => p.modelId).filter(Boolean));
+  const hasProjector = (id) => boundModelIds.has(id);
   const configured = Boolean(value.executable) && Boolean(value.modelsDir);
   const exeFromUser = "executable" in userLayer;
   const modelsFromUser = "modelsDir" in userLayer;
@@ -336,7 +347,19 @@ function LlamaCppSettingsSection(props) {
   };
   const canBrowse = Boolean(workspaces?.listDirectory);
   const canNative = Boolean(workspaces?.pickDirectory);
-  return /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, maxWidth: 860 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: "0 0 4px" } }, "llama.cpp\uFF08\u672C\u673A\u6A21\u578B\u670D\u52A1\uFF09"), /* @__PURE__ */ React.createElement("div", { style: { opacity: 0.75, marginBottom: 10 } }, "\u672C\u63D2\u4EF6\u5728 DSH \u4E2D\u6CE8\u518C ", /* @__PURE__ */ React.createElement("code", null, "llamacpp"), " provider \u8DEF\u7531\uFF1A\u9009\u62E9\u6A21\u578B\u540E\u53D1\u9001\u6D88\u606F\u65F6\uFF0C DSH \u4F1A\u5148\u786E\u4FDD\u672C\u673A llama.cpp \u5DF2\u7528\u8BE5\u6A21\u578B\u542F\u52A8\uFF0C\u518D\u8F6C\u53D1\u8BF7\u6C42\uFF1B\u5207\u6362\u6A21\u578B\u4F1A\u5148\u5378\u8F7D\u518D\u52A0\u8F7D\u3002"), !configured && /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, maxWidth: 860 } }, /* @__PURE__ */ React.createElement("h3", { style: { margin: "0 0 4px" } }, "llama.cpp\uFF08\u672C\u673A\u6A21\u578B\u670D\u52A1\uFF09"), /* @__PURE__ */ React.createElement("div", { style: { opacity: 0.75, marginBottom: 10 } }, "\u672C\u63D2\u4EF6\u5728 DSH \u4E2D\u6CE8\u518C ", /* @__PURE__ */ React.createElement("code", null, "llamacpp"), " provider \u8DEF\u7531\uFF1A\u9009\u62E9\u6A21\u578B\u540E\u53D1\u9001\u6D88\u606F\u65F6\uFF0C DSH \u4F1A\u5148\u786E\u4FDD\u672C\u673A llama.cpp \u5DF2\u7528\u8BE5\u6A21\u578B\u542F\u52A8\uFF0C\u518D\u8F6C\u53D1\u8BF7\u6C42\uFF1B\u5207\u6362\u6A21\u578B\u4F1A\u5148\u5378\u8F7D\u518D\u52A0\u8F7D\u3002"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 10, margin: "6px 0 10px" } }, /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      style: buttonStyle,
+      onClick: () => {
+        setDiscoveryNonce((n) => n + 1);
+        setMessage("\u5DF2\u91CD\u65B0\u626B\u63CF\u53EF\u6267\u884C\u6587\u4EF6 / \u6A21\u578B\u76EE\u5F55 / \u6295\u5F71\u6587\u4EF6\u3002");
+      },
+      disabled: busy
+    },
+    "\u91CD\u65B0\u626B\u63CF\uFF08\u53EF\u6267\u884C\u6587\u4EF6 / \u6A21\u578B / \u6295\u5F71\u6587\u4EF6\uFF09"
+  ), /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.6, fontSize: 11 } }, "\u76EE\u5F55\u91CC\u589E\u5220\u4E86\u6587\u4EF6\u3001\u6216\u6539\u4E86\u547D\u540D\u540E\u70B9\u8FD9\u91CC\uFF0C\u65E0\u9700\u91CD\u542F")), !configured && /* @__PURE__ */ React.createElement(
     "div",
     {
       style: {
@@ -349,7 +372,7 @@ function LlamaCppSettingsSection(props) {
     },
     /* @__PURE__ */ React.createElement("strong", null, "\u9700\u8981\u5B8C\u6210\u5F15\u5BFC"),
     /* @__PURE__ */ React.createElement("div", { style: { opacity: 0.85 } }, "\u5C1A\u672A\u786E\u5B9A", !value.executable ? " llama-server \u53EF\u6267\u884C\u6587\u4EF6" : "", !value.executable && !value.modelsDir ? " \u4E0E" : "", !value.modelsDir ? " \u6A21\u578B\u76EE\u5F55" : "", "\u3002\u4E0B\u9762\u5DF2\u5217\u51FA\u81EA\u52A8\u68C0\u6D4B\u7ED3\u679C\uFF0C\u70B9\u4E00\u4E0B\u5373\u53EF\u586B\u5165\u3002")
-  ), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 600 } }, "\u2460 llama-server / llama.exe \u53EF\u6267\u884C\u6587\u4EF6", " ", /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.6, fontWeight: 400 } }, "\uFF08\u5DF2\u4FDD\u5B58\uFF1A", exeFromUser ? "\u662F" : "\u5426\uFF08\u5F53\u524D\u7528\u81EA\u52A8\u68C0\u6D4B\uFF09", "\uFF09")), /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement(
+  ), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 600 } }, "\u2460 llama-server / llama.exe \u53EF\u6267\u884C\u6587\u4EF6", " ", /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.6, fontWeight: 400 } }, "\uFF08\u5DF2\u4FDD\u5B58\uFF1A", exeFromUser ? "\u662F" : "\u5426\uFF08\u5F53\u524D\u7528\u81EA\u52A8\u68C0\u6D4B\uFF09", "\uFF09          ")), /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement(
     "input",
     {
       style: inputStyle,
@@ -422,7 +445,7 @@ function LlamaCppSettingsSection(props) {
       },
       onClose: () => setBrowsing(false)
     }
-  )), projectorBindings.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 600 } }, "\u2462 \u89C6\u89C9\u6295\u5F71\u6587\u4EF6\uFF08mmproj\uFF09", /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.6, fontWeight: 400 } }, " ", "\u2014\u2014 \u81EA\u52A8\u914D\u5BF9\u5931\u8D25\u65F6\u5728\u6B64\u624B\u52A8\u7ED1\u5B9A\uFF1B\u5DF2\u914D\u5BF9\u7684\u4F1A\u968F\u6A21\u578B\u4E00\u8D77\u7528 --mmproj \u52A0\u8F7D")), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 4 } }, projectorBindings.map((p) => {
+  )), projectorBindings.length > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 600 } }, "\u2462 \u89C6\u89C9\u6295\u5F71\u6587\u4EF6\uFF08mmproj\uFF09", /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.6, fontWeight: 400 } }, " ", "\u2014\u2014 \u81EA\u52A8\u914D\u5BF9\u5931\u8D25\u65F6\u5728\u6B64\u624B\u52A8\u7ED1\u5B9A\uFF1B\u5DF2\u914D\u5BF9\u7684\u4F1A\u968F\u6A21\u578B\u4E00\u8D77\u7528 --mmproj \u52A0\u8F7D")), unmatchedCount > 0 && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 4, fontSize: 11, color: "#c26a00" } }, "\u6709 ", unmatchedCount, " \u4E2A\u6295\u5F71\u6587\u4EF6\u672A\u80FD\u81EA\u52A8\u914D\u5BF9\uFF08\u540D\u5B57\u91CC\u770B\u4E0D\u51FA\u5BF9\u5E94\u6A21\u578B\uFF0C\u4F8B\u5982", /* @__PURE__ */ React.createElement("code", null, " mmproj-F32.gguf"), "\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u586B\u4E00\u4E2A\u6A21\u578B id \u624B\u52A8\u7ED1\u5B9A\u3002"), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 4 } }, projectorBindings.map((p) => {
     const auto = p.modelId ?? "";
     const manual = mmprojBindings[p.file] ?? "";
     const effective = manual || auto;
@@ -439,7 +462,7 @@ function LlamaCppSettingsSection(props) {
         }
       }
     ), /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.65, fontSize: 11, minWidth: 120 } }, effective ? `\u2192 ${effective}` : "\uFF08\u672A\u7ED1\u5B9A\uFF09"));
-  }), /* @__PURE__ */ React.createElement("datalist", { id: "dsh-llamacpp-model-ids" }, discoveredModels.map((id) => /* @__PURE__ */ React.createElement("option", { key: id, value: id }))), /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => void saveMmprojBindings(), disabled: busy }, "\u4FDD\u5B58\u6295\u5F71\u7ED1\u5B9A"), /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.65, fontSize: 11 } }, "\u7559\u7A7A = \u4F7F\u7528\u81EA\u52A8\u914D\u5BF9\u7ED3\u679C\uFF1B\u586B\u5199\u6A21\u578B id = \u5F3A\u5236\u628A\u8BE5\u6295\u5F71\u6587\u4EF6\u7528\u4E8E\u8BE5\u6A21\u578B")))), /* @__PURE__ */ React.createElement("div", { style: { ...rowStyle, marginTop: 14 } }, /* @__PURE__ */ React.createElement("button", { type: "button", style: primaryButtonStyle, onClick: () => void save(), disabled: busy }, busy ? "\u4FDD\u5B58\u4E2D\u2026" : "\u4FDD\u5B58\u5E76\u5E94\u7528"), /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => void resetToAuto(), disabled: busy }, "\u6062\u590D\u81EA\u52A8\u68C0\u6D4B"), /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => setShowAdvanced((v) => !v) }, showAdvanced ? "\u9690\u85CF\u9AD8\u7EA7\u9009\u9879" : "\u9AD8\u7EA7\u9009\u9879"), settingsSnapshot?.status === "ready" && !settingsSnapshot.writable && /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.7, fontSize: 11 } }, "\u5F53\u524D\u8FDE\u63A5\u4E0D\u53EF\u5199\uFF08\u4EC5\u672C\u5730 Host \u53EF\u6539\uFF09")), message && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 6, fontSize: 12, opacity: 0.9 } }, message), showAdvanced && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid rgba(128,128,128,.25)" } }, /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement("label", { style: { width: 110 } }, "\u7AEF\u53E3"), /* @__PURE__ */ React.createElement(
+  }), /* @__PURE__ */ React.createElement("datalist", { id: "dsh-llamacpp-model-ids" }, [...discoveredModels].sort((a, b) => Number(hasProjector(b)) - Number(hasProjector(a))).map((id) => /* @__PURE__ */ React.createElement("option", { key: id, value: id }))), /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => void saveMmprojBindings(), disabled: busy }, "\u4FDD\u5B58\u6295\u5F71\u7ED1\u5B9A"), /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.65, fontSize: 11 } }, "\u7559\u7A7A = \u4F7F\u7528\u81EA\u52A8\u914D\u5BF9\u7ED3\u679C\uFF1B\u586B\u5199\u6A21\u578B id = \u5F3A\u5236\u628A\u8BE5\u6295\u5F71\u6587\u4EF6\u7528\u4E8E\u8BE5\u6A21\u578B")))), /* @__PURE__ */ React.createElement("div", { style: { ...rowStyle, marginTop: 14 } }, /* @__PURE__ */ React.createElement("button", { type: "button", style: primaryButtonStyle, onClick: () => void save(), disabled: busy }, busy ? "\u4FDD\u5B58\u4E2D\u2026" : "\u4FDD\u5B58\u5E76\u5E94\u7528"), /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => void resetToAuto(), disabled: busy }, "\u6062\u590D\u81EA\u52A8\u68C0\u6D4B"), /* @__PURE__ */ React.createElement("button", { type: "button", style: buttonStyle, onClick: () => setShowAdvanced((v) => !v) }, showAdvanced ? "\u9690\u85CF\u9AD8\u7EA7\u9009\u9879" : "\u9AD8\u7EA7\u9009\u9879"), settingsSnapshot?.status === "ready" && !settingsSnapshot.writable && /* @__PURE__ */ React.createElement("span", { style: { opacity: 0.7, fontSize: 11 } }, "\u5F53\u524D\u8FDE\u63A5\u4E0D\u53EF\u5199\uFF08\u4EC5\u672C\u5730 Host \u53EF\u6539\uFF09")), message && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 6, fontSize: 12, opacity: 0.9 } }, message), showAdvanced && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12, paddingTop: 10, borderTop: "1px solid rgba(128,128,128,.25)" } }, /* @__PURE__ */ React.createElement("div", { style: rowStyle }, /* @__PURE__ */ React.createElement("label", { style: { width: 110 } }, "\u7AEF\u53E3"), /* @__PURE__ */ React.createElement(
     "input",
     {
       style: { ...inputStyle, minWidth: 100, flex: "none" },
@@ -569,22 +592,45 @@ function ModelSwitcher(props) {
   );
   const sessionId = props.sessionId ?? currentFromList;
   const [dir, setDir] = React2.useState(null);
+  const [dirIssue, setDirIssue] = React2.useState(null);
+  const [retryTick, setRetryTick] = React2.useState(0);
   React2.useEffect(() => {
-    if (!directoryFor || !sessionId) {
+    setDirIssue(null);
+    if (!directoryFor) {
       setDir(null);
+      return;
+    }
+    if (!sessionId) {
+      setDir(null);
+      setDirIssue("\u5F53\u524D\u6CA1\u6709\u6D3B\u52A8\u4F1A\u8BDD\uFF0C\u65E0\u6CD5\u89E3\u6790\u6A21\u578B\u76EE\u5F55\u3002");
       return;
     }
     let cancelled = false;
     let timer;
+    let attempts = 0;
     const tryResolve = () => {
-      const next = directoryFor(sessionId);
-      if (!next) {
-        timer = window.setTimeout(tryResolve, 500);
+      attempts += 1;
+      let next = null;
+      try {
+        next = directoryFor(sessionId);
+      } catch (err) {
+        if (!cancelled) setDirIssue(`\u6A21\u578B\u76EE\u5F55\u4E0D\u53EF\u7528\uFF1A${err instanceof Error ? err.message : String(err)}`);
         return;
       }
       if (cancelled) return;
+      if (!next) {
+        if (attempts >= 12) {
+          setDirIssue("\u4F1A\u8BDD\u5C1A\u672A\u5C31\u7EEA\uFF08\u6A21\u578B\u76EE\u5F55\u670D\u52A1\u672A\u54CD\u5E94\uFF09\uFF0C\u53EF\u70B9\u201C\u91CD\u8BD5\u201D\u3002");
+          return;
+        }
+        timer = window.setTimeout(tryResolve, 500);
+        return;
+      }
       setDir(next);
-      next.load().catch(() => {
+      next.load().catch((err) => {
+        if (!cancelled) {
+          setDirIssue(`\u52A0\u8F7D\u6A21\u578B\u76EE\u5F55\u5931\u8D25\uFF1A${err instanceof Error ? err.message : String(err)}`);
+        }
       });
     };
     tryResolve();
@@ -592,7 +638,7 @@ function ModelSwitcher(props) {
       cancelled = true;
       if (timer !== void 0) window.clearTimeout(timer);
     };
-  }, [directoryFor, sessionId, props.openNonce]);
+  }, [directoryFor, sessionId, props.openNonce, retryTick]);
   const state = React2.useSyncExternalStore(
     dir ? (cb) => dir.store.subscribe(cb) : () => () => {
     },
@@ -607,7 +653,24 @@ function ModelSwitcher(props) {
   const current = state?.current?.provider === "llamacpp" ? state.current.model : null;
   const modelsDir = settingsSnapshot?.value?.["modelsDir"];
   if (!group || group.models.length === 0) {
-    return /* @__PURE__ */ React2.createElement("div", { style: { margin: "0 14px 8px", fontSize: 12, opacity: 0.75 } }, state?.status === "loading" || !state ? "\u6A21\u578B\u76EE\u5F55\u52A0\u8F7D\u4E2D\u2026" : "\u672A\u53D1\u73B0 llamacpp \u6A21\u578B\uFF1A\u8BF7\u5728 \u8BBE\u7F6E \u2192 llama.cpp \u4E2D\u9009\u62E9\u6A21\u578B\u76EE\u5F55\u3002");
+    const hint = dirIssue ? dirIssue : state?.status === "loading" || !state ? "\u6A21\u578B\u76EE\u5F55\u52A0\u8F7D\u4E2D\u2026" : "\u672A\u53D1\u73B0 llamacpp \u6A21\u578B\uFF1A\u8BF7\u5728 \u8BBE\u7F6E \u2192 llama.cpp \u4E2D\u9009\u62E9\u6A21\u578B\u76EE\u5F55\u3002";
+    return /* @__PURE__ */ React2.createElement("div", { style: { margin: "0 14px 8px", fontSize: 12, opacity: 0.75, display: "flex", gap: 8 } }, /* @__PURE__ */ React2.createElement("span", null, hint), dirIssue !== null && /* @__PURE__ */ React2.createElement(
+      "button",
+      {
+        type: "button",
+        onClick: () => setRetryTick((t) => t + 1),
+        style: {
+          padding: "1px 8px",
+          fontSize: 11,
+          borderRadius: 6,
+          cursor: "pointer",
+          border: "1px solid var(--dsw-alias-border-l1, #d0d0d0)",
+          background: "var(--dsw-alias-bg-base, #fff)",
+          color: "inherit"
+        }
+      },
+      "\u91CD\u8BD5"
+    ));
   }
   return /* @__PURE__ */ React2.createElement("div", { style: { margin: "0 14px 8px", display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" } }, /* @__PURE__ */ React2.createElement("span", { style: { fontSize: 12, opacity: 0.7 } }, "\u6A21\u578B\uFF1A"), group.models.map((m) => {
     const active = current === m.id;
@@ -822,7 +885,7 @@ function LlamaCppTerminalPanel(props) {
           flex: "none"
         }
       }
-    ), /* @__PURE__ */ React2.createElement("strong", { style: { fontSize: 14 } }, TERMINAL_PANEL_LABEL), /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.7 } }, PHASE_TEXT[phase] ?? phase), status?.modelId && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.85 } }, "\xB7 \u6A21\u578B ", status.modelId), status?.pid !== void 0 && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.6 } }, "\xB7 pid ", status.pid), status?.mode && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.6 } }, "\xB7 ", status.mode), /* @__PURE__ */ React2.createElement("span", { style: { marginLeft: "auto", opacity: 0.6, fontSize: 11 } }, connected ? "\u5B9E\u65F6\u8FDE\u63A5\u4E2D\uFF08SSE\uFF09" : "\u672A\u8FDE\u63A5\uFF08\u91CD\u8BD5\u4E2D\uFF09")),
+    ), /* @__PURE__ */ React2.createElement("strong", { style: { fontSize: 14 } }, TERMINAL_PANEL_LABEL), /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.7 } }, PHASE_TEXT[phase] ?? phase), status?.modelId && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.85 } }, "\xB7 \u6A21\u578B ", status.modelId), status?.pid !== void 0 && status.pid > 0 && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.6 } }, "\xB7 pid ", status.pid), status?.mode && /* @__PURE__ */ React2.createElement("span", { style: { opacity: 0.6 } }, "\xB7 ", status.mode), /* @__PURE__ */ React2.createElement("span", { style: { marginLeft: "auto", opacity: 0.6, fontSize: 11 } }, connected ? "\u5B9E\u65F6\u8FDE\u63A5\u4E2D\uFF08SSE\uFF09" : "\u672A\u8FDE\u63A5\uFF08\u91CD\u8BD5\u4E2D\uFF09")),
     /* @__PURE__ */ React2.createElement(
       ModelSwitcher,
       {

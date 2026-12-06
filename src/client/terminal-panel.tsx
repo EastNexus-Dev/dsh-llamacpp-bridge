@@ -154,24 +154,48 @@ function ModelSwitcher(props: {
   );
   const sessionId = props.sessionId ?? currentFromList;
   const [dir, setDir] = React.useState<ModelDirectoryLike | null>(null);
+  // 解析失败/超时的可读原因：避免「模型目录加载中…」无限转圈（issue #1 复盘发现）。
+  const [dirIssue, setDirIssue] = React.useState<string | null>(null);
+  const [retryTick, setRetryTick] = React.useState(0);
 
   React.useEffect(() => {
-    if (!directoryFor || !sessionId) {
+    setDirIssue(null);
+    if (!directoryFor) {
       setDir(null);
+      return;
+    }
+    if (!sessionId) {
+      setDir(null);
+      setDirIssue('当前没有活动会话，无法解析模型目录。');
       return;
     }
     let cancelled = false;
     let timer: number | undefined;
+    let attempts = 0;
+    /** 最多等 6 秒（12 × 500ms）；超时或抛错都给出可读原因，而不是永远「加载中」。 */
     const tryResolve = () => {
-      const next = directoryFor(sessionId);
-      if (!next) {
-        timer = window.setTimeout(tryResolve, 500);
+      attempts += 1;
+      let next: ModelDirectoryLike | null = null;
+      try {
+        next = directoryFor(sessionId);
+      } catch (err) {
+        if (!cancelled) setDirIssue(`模型目录不可用：${err instanceof Error ? err.message : String(err)}`);
         return;
       }
       if (cancelled) return;
+      if (!next) {
+        if (attempts >= 12) {
+          setDirIssue('会话尚未就绪（模型目录服务未响应），可点“重试”。');
+          return;
+        }
+        timer = window.setTimeout(tryResolve, 500);
+        return;
+      }
       setDir(next);
-      next.load().catch(() => {
-        /* 失败保留上次可用分组 */
+      next.load().catch((err: unknown) => {
+        if (!cancelled) {
+          setDirIssue(`加载模型目录失败：${err instanceof Error ? err.message : String(err)}`);
+        }
       });
     };
     tryResolve();
@@ -180,7 +204,7 @@ function ModelSwitcher(props: {
       if (timer !== undefined) window.clearTimeout(timer);
     };
     // openNonce 变化（每次打开面板）→ 重新解析并 load，确保列表反映磁盘现状。
-  }, [directoryFor, sessionId, props.openNonce]);
+  }, [directoryFor, sessionId, props.openNonce, retryTick]);
 
   const state = React.useSyncExternalStore<DirectoryState | null>(
     dir ? (cb) => dir.store.subscribe(cb) : () => () => {},
@@ -196,11 +220,31 @@ function ModelSwitcher(props: {
   const modelsDir = settingsSnapshot?.value?.['modelsDir'];
 
   if (!group || group.models.length === 0) {
+    const hint = dirIssue
+      ? dirIssue
+      : state?.status === 'loading' || !state
+        ? '模型目录加载中…'
+        : '未发现 llamacpp 模型：请在 设置 → llama.cpp 中选择模型目录。';
     return (
-      <div style={{ margin: '0 14px 8px', fontSize: 12, opacity: 0.75 }}>
-        {state?.status === 'loading' || !state
-          ? '模型目录加载中…'
-          : '未发现 llamacpp 模型：请在 设置 → llama.cpp 中选择模型目录。'}
+      <div style={{ margin: '0 14px 8px', fontSize: 12, opacity: 0.75, display: 'flex', gap: 8 }}>
+        <span>{hint}</span>
+        {dirIssue !== null && (
+          <button
+            type="button"
+            onClick={() => setRetryTick((t) => t + 1)}
+            style={{
+              padding: '1px 8px',
+              fontSize: 11,
+              borderRadius: 6,
+              cursor: 'pointer',
+              border: '1px solid var(--dsw-alias-border-l1, #d0d0d0)',
+              background: 'var(--dsw-alias-bg-base, #fff)',
+              color: 'inherit',
+            }}
+          >
+            重试
+          </button>
+        )}
       </div>
     );
   }
@@ -444,7 +488,9 @@ export function LlamaCppTerminalPanel(props: PanelProps) {
         <strong style={{ fontSize: 14 }}>{TERMINAL_PANEL_LABEL}</strong>
         <span style={{ opacity: 0.7 }}>{PHASE_TEXT[phase] ?? phase}</span>
         {status?.modelId && <span style={{ opacity: 0.85 }}>· 模型 {status.modelId}</span>}
-        {status?.pid !== undefined && <span style={{ opacity: 0.6 }}>· pid {status.pid}</span>}
+        {status?.pid !== undefined && status.pid > 0 && (
+          <span style={{ opacity: 0.6 }}>· pid {status.pid}</span>
+        )}
         {status?.mode && <span style={{ opacity: 0.6 }}>· {status.mode}</span>}
         <span style={{ marginLeft: 'auto', opacity: 0.6, fontSize: 11 }}>
           {connected ? '实时连接中（SSE）' : '未连接（重试中）'}

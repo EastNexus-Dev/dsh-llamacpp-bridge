@@ -725,8 +725,21 @@ function stripAnsi(text: string): string {
     .replace(/\u001b[@-Z\\-_]/g, '');
 }
 
-/** 安全读取子进程句柄的 pid（句柄结构随 DSH 版本可能不同）。 */
+/**
+ * 安全读取子进程句柄的 pid（句柄结构随 DSH 版本/平台可能不同）。
+ * 终端句柄在部分平台上给 0（= 未知），此时依次探测常见嵌套形状；
+ * 仍取不到就返回 undefined，面板据此不显示 pid（而不是显示误导性的 0）。
+ */
 function spawnedPidOf(handle: unknown): number | undefined {
-  const pid = (handle as { pid?: unknown } | undefined)?.pid;
-  return typeof pid === 'number' ? pid : undefined;
+  const pick = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+  if (!handle || typeof handle !== 'object') return undefined;
+  const h = handle as {
+    pid?: unknown;
+    terminal?: { pid?: unknown };
+    process?: { pid?: unknown };
+    child?: { pid?: unknown };
+    handle?: { pid?: unknown };
+  };
+  return pick(h.pid) ?? pick(h.terminal?.pid) ?? pick(h.process?.pid) ?? pick(h.child?.pid) ?? pick(h.handle?.pid);
 }

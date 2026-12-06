@@ -295,21 +295,32 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
     setMmprojDraft(String(value.mmprojSuffix ?? '-mmproj.gguf'));
     setArgsDraft(Array.isArray(value.additionalArgs) ? (value.additionalArgs as string[]).join(' ') : '');
     const ov = value.mmprojOverrides;
-    setMmprojBindings(
-      ov && typeof ov === 'object' && !Array.isArray(ov) ? { ...(ov as Record<string, string>) } : {},
-    );
+    // 配置里存的是 { 模型id: 投影文件名 }；UI 的 mmprojBindings 是
+    // { 投影文件名: 模型id }，方向相反 —— 必须翻转，否则已保存的绑定
+    // 回填到界面上会错位（旧实现直接展开，导致「保存过但显示不出来」）。
+    setMmprojBindings(() => {
+      const out: Record<string, string> = {};
+      if (ov && typeof ov === 'object' && !Array.isArray(ov)) {
+        for (const [modelId, file] of Object.entries(ov as Record<string, unknown>)) {
+          if (typeof file === 'string' && file) out[file] = modelId;
+        }
+      }
+      return out;
+    });
   }, [value, touched]);
 
   // 0.2.x：discovery 与桥接字段虽在同一命名空间，但 host 不把探测结果写进 config
   // （运行期产物，不该持久化），因此主路径是从只读路由现拉；
   // 旧版（0.1.x / discovery 落进 config value）作为回退仍然支持。
   const [routeDiscovery, setRouteDiscovery] = React.useState<DiscoveryReportLike | null>(null);
+  const [discoveryNonce, setDiscoveryNonce] = React.useState(0);
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
         const res = await fetch(`${TERMINAL_ROUTE_PREFIX}/discovery`, {
           headers: { accept: 'application/json' },
+          cache: 'no-store',
         });
         if (!res.ok) return;
         const json = (await res.json()) as DiscoveryReportLike;
@@ -322,7 +333,7 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [discoveryNonce]);
 
   const configDiscovery = (discoverySnapshot?.value ??
     (value.discovery as Record<string, unknown> | undefined)) as Record<string, unknown> | undefined;
@@ -331,6 +342,10 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
   const dirCandidates = (Array.isArray(discovered.modelsDirs) ? discovered.modelsDirs : []) as ModelsDirCandidateLike[];
   const projectorBindings = (Array.isArray(discovered.projectors) ? discovered.projectors : []) as ProjectorBindingLike[];
   const discoveredModels = (Array.isArray(discovered.models) ? discovered.models : []) as string[];
+  // 路由返回的是全量投影文件（含配对失败的），modelId 为空即「未配对」
+  const unmatchedCount = projectorBindings.filter((p) => !p.modelId).length;
+  const boundModelIds = new Set(projectorBindings.map((p) => p.modelId).filter(Boolean) as string[]);
+  const hasProjector = (id: string): boolean => boundModelIds.has(id);
 
   const configured = Boolean(value.executable) && Boolean(value.modelsDir);
   const exeFromUser = 'executable' in userLayer;
@@ -438,6 +453,23 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
         DSH 会先确保本机 llama.cpp 已用该模型启动，再转发请求；切换模型会先卸载再加载。
       </div>
 
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '6px 0 10px' }}>
+        <button
+          type="button"
+          style={buttonStyle}
+          onClick={() => {
+            setDiscoveryNonce((n) => n + 1);
+            setMessage('已重新扫描可执行文件 / 模型目录 / 投影文件。');
+          }}
+          disabled={busy}
+        >
+          重新扫描（可执行文件 / 模型 / 投影文件）
+        </button>
+        <span style={{ opacity: 0.6, fontSize: 11 }}>
+          目录里增删了文件、或改了命名后点这里，无需重启
+        </span>
+      </div>
+
       {!configured && (
         <div
           style={{
@@ -462,8 +494,7 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
         <div style={{ fontWeight: 600 }}>
           ① llama-server / llama.exe 可执行文件{' '}
           <span style={{ opacity: 0.6, fontWeight: 400 }}>
-            （已保存：{exeFromUser ? '是' : '否（当前用自动检测）'}）
-          </span>
+            （已保存：{exeFromUser ? '是' : '否（当前用自动检测）'}）          </span>
         </div>
         <div style={rowStyle}>
           <input
@@ -583,6 +614,12 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
               {' '}—— 自动配对失败时在此手动绑定；已配对的会随模型一起用 --mmproj 加载
             </span>
           </div>
+          {unmatchedCount > 0 && (
+            <div style={{ marginTop: 4, fontSize: 11, color: '#c26a00' }}>
+              有 {unmatchedCount} 个投影文件未能自动配对（名字里看不出对应模型，例如
+              <code> mmproj-F32.gguf</code>）。请在右侧填一个模型 id 手动绑定。
+            </div>
+          )}
           <div style={{ marginTop: 4 }}>
             {projectorBindings.map((p) => {
               const auto = p.modelId ?? '';
@@ -610,9 +647,12 @@ export function LlamaCppSettingsSection(props: LlamaCppSetupProps) {
               );
             })}
             <datalist id="dsh-llamacpp-model-ids">
-              {discoveredModels.map((id) => (
-                <option key={id} value={id} />
-              ))}
+              {/* 还没有投影文件的模型排前面，减少挑错 */}
+              {[...discoveredModels]
+                .sort((a, b) => Number(hasProjector(b)) - Number(hasProjector(a)))
+                .map((id) => (
+                  <option key={id} value={id} />
+                ))}
             </datalist>
             <div style={rowStyle}>
               <button type="button" style={buttonStyle} onClick={() => void saveMmprojBindings()} disabled={busy}>
