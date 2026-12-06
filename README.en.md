@@ -115,6 +115,8 @@ dsh plugin --profile web remove dsh-llamacpp-bridge
 | `gpuLayers` | `-1` | Passed as `-ngl`; `-1` leaves it to llama.cpp |
 | `mmprojSuffix` | `-mmproj.gguf` | The suffix convention for projector files |
 | `mmprojOverrides` | empty | Manual bindings, shaped like `{ modelId: projectorFile }` |
+| `imageMaxPixels` | `1048576` | Pixel budget for a re-encoded image (scaled down when exceeded) |
+| `imageMaxBytes` | `1048576` | Byte budget for one image |
 | `additionalArgs` | empty | Anything extra you want to hand to `llama-server` |
 | `startTimeoutMs` | `120000` | How long to wait for readiness |
 | `debug` | `false` | Also logs things like the effective command line |
@@ -136,6 +138,24 @@ The panel talks to the host over same-origin HTTP rather than DSH's internal eve
 | `/api/llamacpp-bridge/action` | POST | For now just `{"action":"graceful-stop"}`, returning the steps taken |
 
 All three are fenced to same-origin requests (loopback socket, loopback Host header and a same-origin marker must all hold), so an outside page can't reach them.
+
+## Image input (multimodal models, 1.6.0)
+
+For a model to accept images, **its multimodal projector (mmproj) must be paired in the model directory**. Pairing, in priority order:
+
+1. Manual `mmprojOverrides`: `{ "Qwen3.5-9B-UD-IQ3_XXS": "mmproj-F16.gguf" }` (value is a file name or an absolute path);
+2. Suffix convention: `<model-id>-mmproj.gguf`, e.g. `Qwen3.5-9B-UD-IQ3_XXS-mmproj.gguf`;
+3. Fuzzy prefix match: `mmproj-*.gguf` sharing tokens with the model name, e.g. `mmproj-gemma4-E4B.gguf` ↔ `gemma-4-E4B-it-Q4_K_M.gguf`.
+
+The proof of a successful pairing is in the panel log: `srv load_model: loaded multimodal model '…-mmproj.gguf'`. Only paired models are advertised as "text + image", which means:
+
+- the composer accepts attachments (previously it refused with "The current model does not support images", because the modality was hard-coded to `text`);
+- images are re-encoded under DSH's `readImageRequest` budget and sent to llama-server as OpenAI `image_url` parts carrying a `data:` URL;
+- a **text-only** model receives an image as the single placeholder line `[image omitted because this model accepts text only; attachment sha256:…]` instead of failing the turn.
+
+**Qwen-VL note**: llama.cpp prints `Qwen-VL models require at minimum 1024 image tokens … try adding --image-min-tokens 1024`. If grounding accuracy disappoints, add `--image-min-tokens 1024` to `additionalArgs`.
+
+**Do not add `--jinja` yourself**: recent llama-server enables it by default, and older builds exit on the unknown flag.
 
 ## What the graceful shutdown button really does
 
